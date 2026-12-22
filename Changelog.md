@@ -10,6 +10,10 @@ rules on making a good Changelog.
 
 ## [Unreleased]
 
+### Fixed
+
+- Ignore non-macOS Mach-O slices when checking a wheel's macOS deployment target.
+
 ### Changed
 
 - `get_archs` supports `PathLike` and raises `FileNotFoundError` instead of

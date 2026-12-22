@@ -20,6 +20,7 @@ from macholib.mach_o import (  # type: ignore[import-untyped]
     CPU_TYPE_NAMES,
     LC_BUILD_VERSION,
     LC_VERSION_MIN_MACOSX,
+    PLATFORM_MACOS,
 )
 from macholib.MachO import MachO  # type: ignore[import-untyped]
 from packaging.utils import parse_wheel_filename
@@ -440,7 +441,7 @@ def _make_install_name_ids_unique(
 def _get_macos_min_version(
     dylib_path: str | os.PathLike[str],
 ) -> Iterator[tuple[str, Version]]:
-    """Get the minimum macOS version from a dylib file.
+    """Get the minimum macOS version for each macOS slice in a dylib file.
 
     Parameters
     ----------
@@ -468,6 +469,8 @@ def _get_macos_min_version(
     for header in macho.headers:
         for cmd in header.commands:
             if cmd[0].cmd == LC_BUILD_VERSION:
+                if cmd[1].platform != PLATFORM_MACOS:
+                    continue
                 version = cmd[1].minos
             elif cmd[0].cmd == LC_VERSION_MIN_MACOSX:
                 version = cmd[1].version

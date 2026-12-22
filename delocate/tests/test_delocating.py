@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import struct
 import subprocess
 import sys
 from collections import namedtuple
@@ -14,10 +15,19 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from macholib.mach_o import (  # type: ignore[import-untyped]
+    LC_BUILD_VERSION,
+    MH_DYLIB,
+    MH_MAGIC_64,
+    PLATFORM_IOS,
+    PLATFORM_IOSSIMULATOR,
+    PLATFORM_MACOS,
+)
 from packaging.utils import InvalidWheelFilename
 from packaging.version import Version
 
 from ..delocating import (
+    _check_and_update_wheel_name,
     _get_archs_and_version_from_wheel_name,
     _get_macos_min_version,
     bads_report,
@@ -639,3 +649,33 @@ def test_get_macos_min_version(
     file: str | Path, expected_min_version: dict[str, Version]
 ) -> None:
     assert dict(_get_macos_min_version(file)) == expected_min_version
+
+
+@pytest.mark.parametrize(
+    "platform", [PLATFORM_IOS, PLATFORM_IOSSIMULATOR, PLATFORM_MACOS]
+)
+def test_wheel_minimum_macos_ignores_other_platforms(
+    tmp_path: Path, platform: int
+) -> None:
+    """An iOS build version cannot raise a macOS wheel's minimum version."""
+    wheel_name = Path("fakepkg1-1.0-py3-none-macosx_11_0_arm64.whl")
+    shutil.copy(Path(DATA_PATH, "libam1.dylib"), tmp_path / "host.dylib")
+    # A minimal arm64 Mach-O header followed by one LC_BUILD_VERSION command.
+    header = struct.pack(
+        "<8I", MH_MAGIC_64, 0x0100000C, 0, MH_DYLIB, 1, 24, 0, 0
+    )
+    build_version = struct.pack(
+        "<6I", LC_BUILD_VERSION, 24, platform, 14 << 16, 0, 0
+    )
+    (tmp_path / "extra.dylib").write_bytes(header + build_version)
+
+    if platform == PLATFORM_MACOS:
+        with pytest.raises(
+            DelocationError, match="extra.dylib has a minimum target"
+        ):
+            _check_and_update_wheel_name(wheel_name, tmp_path, Version("11"))
+    else:
+        assert (
+            _check_and_update_wheel_name(wheel_name, tmp_path, Version("11"))
+            == wheel_name
+        )

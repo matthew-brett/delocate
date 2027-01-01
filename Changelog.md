@@ -10,6 +10,12 @@ rules on making a good Changelog.
 
 ## [Unreleased]
 
+### Fixed
+
+- `delocate-addplat` now finds wheel metadata for distribution names
+  containing underscores.
+  [#175](https://github.com/matthew-brett/delocate/issues/175)
+
 ### Changed
 
 - `get_archs` supports `PathLike` and raises `FileNotFoundError` instead of

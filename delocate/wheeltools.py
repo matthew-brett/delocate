@@ -12,12 +12,16 @@ import os
 from collections.abc import Iterable, Iterator
 from itertools import product
 from os import PathLike
-from os.path import abspath, basename, dirname, exists, splitext
+from os.path import abspath, dirname, exists, splitext
 from os.path import join as pjoin
 from pathlib import Path, PurePosixPath
 from typing import overload
 
-from packaging.utils import parse_wheel_filename
+from packaging.utils import (
+    canonicalize_name,
+    canonicalize_version,
+    parse_wheel_filename,
+)
 
 from delocate.pkginfo import read_pkg_info, write_pkg_info
 
@@ -27,6 +31,14 @@ from .tools import _unique_everseen, dir2zip, zip2dir
 
 class WheelToolsError(Exception):
     """Errors raised when reading or writing wheel files."""
+
+
+def _dist_info_dir(wheel_dir: Path) -> Path:
+    """Return the single root metadata directory of the unpacked wheel."""
+    candidates = list(wheel_dir.glob("*.dist-info"))
+    if len(candidates) != 1 or not candidates[0].is_dir():
+        raise WheelToolsError("Expected exactly one root .dist-info directory")
+    return candidates[0]
 
 
 def rewrite_record(bdist_dir: str | PathLike[str]) -> None:
@@ -42,11 +54,7 @@ def rewrite_record(bdist_dir: str | PathLike[str]) -> None:
         Path of unpacked wheel file
     """
     bdist_dir = Path(bdist_dir).resolve(strict=True)
-    try:
-        (info_dir,) = bdist_dir.glob("*.dist-info")
-    except ValueError:
-        msg = "Should be exactly one `*.dist_info` directory"
-        raise WheelToolsError(msg) from None
+    info_dir = _dist_info_dir(bdist_dir)
     record_path = info_dir / "RECORD"
     # Unsign wheel - because we're invalidating the record hash
     Path(info_dir, "RECORD.jws").unlink(missing_ok=True)
@@ -212,13 +220,13 @@ def add_platforms(
     """
     in_wheel = abspath(in_wheel)
     out_path = dirname(in_wheel) if out_path is None else abspath(out_path)
-    name, version, _, tags = parse_wheel_filename(basename(in_wheel))
-    info_fname = f"{name}-{version}.dist-info/WHEEL"
+    wheel_name = Path(in_wheel).name
+    name, version, _, tags = parse_wheel_filename(wheel_name)
 
     # Check what tags we have
     platform_tags = {tag.platform for tag in tags}
     extra_fname_tags = [tag for tag in platforms if tag not in platform_tags]
-    in_wheel_base, ext = splitext(basename(in_wheel))
+    in_wheel_base, ext = splitext(wheel_name)
     out_wheel_base = ".".join([in_wheel_base] + extra_fname_tags)
     out_wheel = pjoin(out_path, out_wheel_base + ext)
     if exists(out_wheel) and not clobber:
@@ -226,6 +234,16 @@ def add_platforms(
             f"Not overwriting {out_wheel}; set clobber=True to overwrite"
         )
     with InWheelCtx(in_wheel) as ctx:
+        # The directory may use a different spelling from the filename.
+        info_dir = _dist_info_dir(Path.cwd())
+        info_name, _, info_ver = info_dir.stem.rpartition("-")
+        if canonicalize_name(info_name) != name or canonicalize_version(
+            info_ver
+        ) != canonicalize_version(version):
+            raise WheelToolsError(
+                f"{info_dir.name} does not match wheel {wheel_name}"
+            )
+        info_fname = info_dir / "WHEEL"
         info = read_pkg_info(info_fname)
         if info["Root-Is-Purelib"] == "true":
             raise WheelToolsError("Cannot add platforms to pure wheel")

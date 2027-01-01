@@ -27,7 +27,7 @@ from ..wheeltools import (
     rewrite_record,
 )
 from .pytest_tools import assert_equal, assert_false, assert_raises, assert_true
-from .test_wheelies import PLAT_WHEEL, PURE_WHEEL
+from .test_wheelies import NAMESPACE_WHEEL, PLAT_WHEEL, PURE_WHEEL
 
 # Non-greedy matching of an optional build number may be too clever (more
 # invalid wheel filenames will match). Separate regex for .dist-info?
@@ -224,3 +224,68 @@ def test_add_platforms() -> None:
         add_platforms(local_out, EXTRA_PLATS, clobber=True)
         assert sorted(os.listdir("wheels")) == res
         assert_winfo_similar(out_fname, EXTRA_EXPS)
+
+
+def test_add_platforms_with_underscored_distribution(tmp_path: Path) -> None:
+    wheel = Path(NAMESPACE_WHEEL)
+    platform = "macosx_11_0_arm64"
+    output = add_platforms(str(wheel), [platform], str(tmp_path))
+    assert Path(output) == tmp_path / f"{wheel.stem}.{platform}.whl"
+    with ZipFile(output) as archive:
+        info = read_pkg_info_bytes(
+            archive.read("fakepkg_namespace-1.0.dist-info/WHEEL")
+        )
+    (original_tag,) = parse_wheel_filename(wheel.name)[-1]
+    assert info.get_all("Tag") == [
+        str(original_tag),
+        f"{original_tag.interpreter}-{original_tag.abi}-{platform}",
+    ]
+
+
+def _make_plat_wheel(path: Path, metadata_dirs: list[str]) -> None:
+    """Write a minimal platform wheel with the given metadata directories."""
+    with ZipFile(path, "w") as archive:
+        for directory in metadata_dirs:
+            archive.writestr(
+                f"{directory}.dist-info/WHEEL",
+                "Wheel-Version: 1.0\nRoot-Is-Purelib: false\n"
+                "Tag: py3-none-macosx_11_0_arm64\n",
+            )
+
+
+@pytest.mark.parametrize(
+    ("filename_prefix", "metadata_prefix"),
+    [
+        ("DemoPkg-1.0", "demopkg-1.0"),
+        ("demo-1.0RC1", "demo-1.0rc1"),
+        ("Demo.Pkg-1.0RC1", "Demo.Pkg-1.0RC1"),
+    ],
+)
+def test_add_platforms_legacy_spelling(
+    tmp_path: Path, filename_prefix: str, metadata_prefix: str
+) -> None:
+    wheel = tmp_path / f"{filename_prefix}-py3-none-macosx_11_0_arm64.whl"
+    _make_plat_wheel(wheel, [metadata_prefix])
+    output = add_platforms(str(wheel), ["macosx_12_0_arm64"], str(tmp_path))
+    with ZipFile(output) as archive:
+        info = read_pkg_info_bytes(
+            archive.read(f"{metadata_prefix}.dist-info/WHEEL")
+        )
+    assert info.get_all("Tag") == [
+        "py3-none-macosx_11_0_arm64",
+        "py3-none-macosx_12_0_arm64",
+    ]
+
+
+@pytest.mark.parametrize(
+    "metadata_dirs",
+    [["other-1.0"], ["demo-2.0"], ["demo-1.0", "other-1.0"]],
+)
+def test_add_platforms_rejects_wrong_metadata(
+    tmp_path: Path, metadata_dirs: list[str]
+) -> None:
+    wheel = tmp_path / "demo-1.0-py3-none-macosx_11_0_arm64.whl"
+    _make_plat_wheel(wheel, metadata_dirs)
+    with pytest.raises((WheelToolsError, FileNotFoundError)):
+        add_platforms(str(wheel), ["macosx_12_0_arm64"], str(tmp_path))
+    assert list(tmp_path.glob("*.whl")) == [wheel]
